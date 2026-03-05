@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Video Call with Live Captions</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; background-color: #f0f0f0; overflow-x: hidden; }
+        video { border: 2px solid #ccc; border-radius: 8px; width: 480px; height: 360px; margin: 10px; background-color: #000; }
+        #call-setup { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 20px; }
+        #share-link { font-family: monospace; background: #e9e9e9; padding: 10px; border-radius: 5px; word-break: break-all; }
+        #videos { display: none; flex-wrap: wrap; justify-content: center; position: relative; transition: margin-right 0.3s; }
+        
+        /* Captions Style */
+        #captions { 
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); 
+            background-color: rgba(0, 0, 0, 0.7); color: white; padding: 10px; 
+            border-radius: 5px; width: 90%; text-align: center; font-size: 18px; 
+            min-height: 50px;
+            display: none;
+            flex-direction: column;
+        }
+        /* Styles for sign language text */
+        #sign-display { font-size: 16px; color: #ffc107; /* Yellow */ }
+        #speech-caption-display { font-size: 18px; color: white; }
+
+        #controls { display: none; gap: 10px; margin-top: 10px; flex-wrap: wrap; justify-content: center; }
+        button { padding: 10px 15px; font-size: 16px; cursor: pointer; border: none; border-radius: 5px; background-color: #007bff; color: white; margin: 5px; }
+        button:hover { background-color: #0056b3; }
+        #endCallBtn { background-color: #dc3545; }
+        #endCallBtn:hover { background-color: #c82333; }
+        
+        /* Style for the sign button when active */
+        #signBtn.active { background-color: #28a745; } /* Green */
+
+        /* --- NEW: Sidebar Styles --- */
+        #manualSidebar {
+            height: 100%;
+            width: 0;
+            position: fixed;
+            z-index: 1000;
+            top: 0;
+            right: 0;
+            background-color: #111;
+            overflow-x: hidden;
+            transition: 0.5s;
+            padding-top: 60px;
+            box-shadow: -2px 0 5px rgba(0,0,0,0.5);
+        }
+
+        #manualSidebar .closebtn {
+            position: absolute;
+            top: 0;
+            right: 25px;
+            font-size: 36px;
+            margin-left: 50px;
+            color: #818181;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        
+        #manualSidebar .closebtn:hover { color: #f1f1f1; }
+
+        .manual-content {
+            color: white;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            align-items: center;
+        }
+
+        .sign-item {
+            background-color: #222;
+            border-radius: 8px;
+            padding: 10px;
+            text-align: center;
+            width: 90%;
+            border: 1px solid #444;
+        }
+
+        .sign-item img {
+            width: 100%;
+            max-width: 150px;
+            border-radius: 5px;
+            margin-bottom: 10px;
+        }
+
+        .sign-item h3 {
+            margin: 5px 0;
+            color: #ffc107;
+        }
+
+        #manualBtn { background-color: #6c757d; }
+        #manualBtn:hover { background-color: #5a6268; }
+
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+</head>
+<body>
+    <h1>Video Call App 📞</h1>
+    
+    <div id="call-setup">
+        <button id="createCallBtn">Create a New Call</button>
+        <p>Or join a call by opening a shared link.</p>
+        <p id="share-link" style="display:none;"></p>
+    </div>
+
+    <div id="videos">
+        <div>
+            <h2>You</h2>
+            <video id="localVideo" autoplay muted playsinline></video>
+        </div>
+        <div>
+            <h2>Remote</h2>
+            <video id="remoteVideo" autoplay playsinline></video>
+        </div>
+        
+        <div id="captions" style="display: none;">
+            <span id="speech-caption-display">Waiting for captions...</span>
+            <span id="sign-display"></span> </div>
+    </div>
+
+    <div id="controls">
+        <button id="muteBtn">🎤 Mute</button>
+        <button id="toggleCameraBtn">📹 Stop Camera</button>
+        <button id="screenShareBtn">💻 Share Screen</button>
+        <button id="captionsBtn">💬 Captions Off</button>
+        <button id="signBtn">🖐️ Sign Off</button>
+        <button id="endCallBtn">☎️ End Call</button>
+    </div>
+
+<script>
+        // --- Sidebar Logic ---
+        function openNav() {
+            document.getElementById("manualSidebar").style.width = "250px";
+            // Optional: push content over
+            // document.getElementById("videos").style.marginRight = "250px";
+        }
+
+        
+
+        // --- DOM Elements ---
+        const localVideo = document.getElementById('localVideo');
+        const remoteVideo = document.getElementById('remoteVideo');
+        const createCallBtn = document.getElementById('createCallBtn');
+        const callSetupDiv = document.getElementById('call-setup');
+        const videosDiv = document.getElementById('videos');
+        const shareLinkP = document.getElementById('share-link');
+        const controlsDiv = document.getElementById('controls');
+        const muteBtn = document.getElementById('muteBtn');
+        const toggleCameraBtn = document.getElementById('toggleCameraBtn');
+        const screenShareBtn = document.getElementById('screenShareBtn');
+        const captionsBtn = document.getElementById('captionsBtn');
+        
+        // Caption DOM Elements
+        const captionsDiv = document.getElementById('captions');
+        const speechCaptionDisplay = document.getElementById('speech-caption-display');
+        const signDisplay = document.getElementById('sign-display');
+        
+        const endCallBtn = document.getElementById('endCallBtn');
+        
+        // Sign Language Button
+        const signBtn = document.getElementById('signBtn');
+
+        // --- State Variables ---
+        let localStream, screenStream, peerConnection, ws;
+        let isCaller = false, isSharingScreen = false, isCaptionsOn = false;
+        let recognition;
+        
+        // Sign Language State
+        let isSignOn = false;
+        let hands; 
+        let lastSignSendTime = 0;
+        const SIGN_SEND_INTERVAL = 100; 
+
+        const configuration = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+            ]
+        };
+        
+        // --- Core Functions ---
+        createCallBtn.onclick = () => {
+            isCaller = true;
+            const roomId = Math.random().toString(36).substr(2, 9);
+            window.location.hash = roomId;
+            initialize(roomId);
+        };
+        
+        window.onload = () => {
+            if (window.location.hash) {
+                const roomId = window.location.hash.substring(1);
+                initialize(roomId);
+            }
+        };
+
+        async function initialize(roomId) {
+            callSetupDiv.style.display = 'none';
+            videosDiv.style.display = 'flex';
+            controlsDiv.style.display = 'flex';
+            if (isCaller) {
+                shareLinkP.innerText = `Share this link: ${window.location.href}`;
+                shareLinkP.style.display = 'block';
+            }
+
+            // 1. Start Media & Setup AI
+            await startLocalMedia();
+            createPeerConnection();
+            setupSpeechRecognition();
+            setupMediaPipeHands();
+
+            // 2. Warm up the model immediately (Fix for lag)
+            warmUpModel();
+
+            // 3. Connect WebSocket
+            const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+            ws = new WebSocket(`${wsProtocol}${window.location.host}/ws/${roomId}`);
+            
+            ws.onopen = () => {
+                console.log("✅ WebSocket connection established.");
+                if (!isCaller) ws.send(JSON.stringify({ 'type': 'ready' }));
+            };
+            
+            ws.onclose = () => console.log("❌ WebSocket connection closed.");
+            ws.onmessage = async (event) => {
+                let message;
+                try { message = JSON.parse(event.data); } catch (e) { return; }
+                
+                const type = message.type;
+
+                if (type === 'ready' && isCaller) { 
+                    await createAndSendOffer(); 
+                }
+                else if (type === 'offer') {
+                    if (!peerConnection) createPeerConnection();
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(message.data));
+                    const answer = await peerConnection.createAnswer();
+                    await peerConnection.setLocalDescription(answer);
+                    ws.send(JSON.stringify({ 'type': 'answer', 'data': peerConnection.localDescription }));
+                } 
+                else if (type === 'answer') { await peerConnection.setRemoteDescription(new RTCSessionDescription(message.data)); }
+                else if (type === 'candidate') { try { await peerConnection.addIceCandidate(new RTCIceCandidate(message.data)); } catch (e) { console.error('Error adding received ice candidate', e); } }
+                else if (type === 'caption') {
+                    speechCaptionDisplay.textContent = message.data;
+                    captionsDiv.style.display = 'flex';
+                }
+                else if (type === 'sign_caption') {
+                    const { letter, word, sentence, final_sentence } = message;
+
+                    if (final_sentence) {
+                        speechCaptionDisplay.textContent = `[SIGN]: ${final_sentence}`;
+                        captionsDiv.style.display = 'flex';
+                        if (typeof letter === 'undefined' && 'speechSynthesis' in window) {
+                            const utterance = new SpeechSynthesisUtterance(final_sentence);
+                            window.speechSynthesis.speak(utterance);
+                        }
+                    } 
+                    
+                    if (typeof letter !== 'undefined') {
+                        let signText = `Letter: ${letter} | Word: ${word}`;
+                        if (sentence) signText += ` | Sentence: ${sentence}`;
+                        signDisplay.textContent = signText;
+                        captionsDiv.style.display = 'flex';
+                    }
+                }
+            };
+        }
+
+        async function startLocalMedia() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                localVideo.srcObject = localStream;
+            } catch (error) { console.error("Error accessing media devices.", error); }
+        }
+
+        function createPeerConnection() {
+            if (peerConnection) return;
+            peerConnection = new RTCPeerConnection(configuration);
+            console.log("✨ Peer Connection created.");
+            if (localStream) localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+            peerConnection.ontrack = (event) => { remoteVideo.srcObject = event.streams[0]; };
+            peerConnection.onicecandidate = (event) => { if (event.candidate) ws.send(JSON.stringify({ 'type': 'candidate', 'data': event.candidate })); };
+        }
+
+        async function createAndSendOffer() {
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            ws.send(JSON.stringify({ 'type': 'offer', 'data': peerConnection.localDescription }));
+        }
+
+        function setupSpeechRecognition() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (SpeechRecognition) {
+                recognition = new SpeechRecognition();
+                recognition.continuous = true;
+                recognition.interimResults = true;
+                recognition.onresult = (event) => {
+                    let finalTranscript = '';
+                    for (let i = event.resultIndex; i < event.results.length; ++i) {
+                        if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
+                    }
+                    if (ws && ws.readyState === WebSocket.OPEN && finalTranscript) {
+                        ws.send(JSON.stringify({ type: 'caption', data: finalTranscript }));
+                    }
+                };
+                recognition.onerror = (event) => console.error("Speech recognition error:", event.error);
+                recognition.onend = () => { if (isCaptionsOn) recognition.start(); };
+            } else {
+                captionsBtn.disabled = true;
+                captionsBtn.textContent = "Captions N/A";
+            }
+        }
+        
+        // --- MediaPipe Hands Setup ---
+        function setupMediaPipeHands() {
+            hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.7
+            });
+            hands.onResults(onHandResults);
+        }
+
+        // --- NEW: Warm Up Function ---
+        async function warmUpModel() {
+            console.log("🔥 Warming up MediaPipe model...");
+            // We verify the video is actually playing before sending
+            if (localVideo.readyState >= 2) {
+                await hands.send({ image: localVideo });
+                console.log("✅ Model warm-up initiated.");
+            } else {
+                localVideo.onloadeddata = async () => {
+                    await hands.send({ image: localVideo });
+                    console.log("✅ Model warm-up initiated (after load).");
+                };
+            }
+        }
+
+        function onHandResults(results) {
+            // FIX: Don't send data if the button isn't active (prevents warm-up data leaking)
+            if (!isSignOn) return;
+
+            let features = [];
+            if (results.multiHandLandmarks) {
+                for (const landmarks of results.multiHandLandmarks) {
+                    for (const lm of landmarks) {
+                        features.push(lm.x, lm.y, lm.z);
+                    }
+                }
+            }
+            
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    type: 'sign_features',
+                    data: features
+                }));
+            }
+        }
+
+        async function signLoop() {
+            if (!isSignOn || !hands || !localVideo) return;
+            
+            const now = Date.now();
+            if (now - lastSignSendTime > SIGN_SEND_INTERVAL) {
+                lastSignSendTime = now;
+                await hands.send({ image: localVideo });
+            }
+            
+            requestAnimationFrame(signLoop);
+        }
+
+        // --- Call Control Button Logic ---
+        muteBtn.onclick = () => { if (localStream) { const track = localStream.getAudioTracks()[0]; track.enabled = !track.enabled; muteBtn.textContent = track.enabled ? '🎤 Mute' : ' unmute'; } };
+        toggleCameraBtn.onclick = () => { if (localStream) { const track = localStream.getVideoTracks()[0]; track.enabled = !track.enabled; toggleCameraBtn.textContent = track.enabled ? '📹 Stop Camera' : ' start camera'; } };
+        screenShareBtn.onclick = async () => {
+            if (!peerConnection) return;
+            if (isSharingScreen) {
+                const sender = peerConnection.getSenders().find(s => s.track.kind === 'video');
+                if (sender) await sender.replaceTrack(localStream.getVideoTracks()[0]);
+                screenStream.getTracks().forEach(track => track.stop());
+                isSharingScreen = false;
+                screenShareBtn.textContent = "💻 Share Screen";
+            } else {
+                try {
+                    screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+                    const sender = peerConnection.getSenders().find(s => s.track.kind === 'video');
+                    if (sender) await sender.replaceTrack(screenStream.getVideoTracks()[0]);
+                    screenStream.getVideoTracks()[0].onended = () => {
+                        if (sender) sender.replaceTrack(localStream.getVideoTracks()[0]);
+                        isSharingScreen = false;
+                        screenShareBtn.textContent = "💻 Share Screen";
+                    };
+                    isSharingScreen = true;
+                    screenShareBtn.textContent = "🖥️ Stop Sharing";
+                } catch (e) { console.error("Screen share failed", e); }
+            }
+        };
+        
+        captionsBtn.onclick = () => {
+            if (!recognition) return;
+            isCaptionsOn = !isCaptionsOn;
+            if (isCaptionsOn) { 
+                recognition.start(); 
+                captionsBtn.textContent = "💬 My Captions On"; 
+                captionsDiv.style.display = 'flex';
+            }
+            else { 
+                recognition.stop(); 
+                captionsBtn.textContent = "💬 Captions Off"; 
+            }
+        };
+
+        signBtn.onclick = () => {
+            isSignOn = !isSignOn;
+            if (isSignOn) {
+                signBtn.textContent = "🖐️ Sign ON";
+                signBtn.classList.add("active");
+                captionsDiv.style.display = 'flex';
+                
+                // FIX: Immediate visual feedback
+                signDisplay.textContent = "✨ Starting Sign Detection...";
+                
+                signLoop();
+            } else {
+                signBtn.textContent = "🖐️ Sign Off";
+                signBtn.classList.remove("active");
+                signDisplay.textContent = ""; 
+            }
+        };
+        
+        endCallBtn.onclick = () => {
+            if (isCaptionsOn) recognition.stop();
+            isSignOn = false;
+            if (peerConnection) peerConnection.close();
+            if (localStream) localStream.getTracks().forEach(track => track.stop());
+            if (screenStream) screenStream.getTracks().forEach(track => track.stop());
+            if (ws) ws.close();
+            window.location.replace(window.location.pathname);
+        };
+   </script>
+   
+</body>
+</html>
